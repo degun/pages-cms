@@ -6,6 +6,9 @@ Pages CMS is an npm dependency, not forked code: upgrade by bumping `pagescms` i
 What is ours:
 
 - `plugins/color-picker/`: the `type: color-picker` field from the 2.x fork (used by bezhe and ujeza).
+- `patches/pagescms+3.0.1.patch`: lets direct-upload storage (R2) accept files above 20 MB. Submitted upstream as
+  [hunvreus/pagescms#484](https://github.com/hunvreus/pagescms/pull/484); delete the patch once a release includes it.
+  `npm install` applies it (postinstall); after bumping `pagescms`, check it still applies or remove it.
 - `Dockerfile`, `docker-compose.yml`, `.github/workflows/docker-compose.yml`: image on GHCR, deployed to the server over SSH.
 
 ## Local development

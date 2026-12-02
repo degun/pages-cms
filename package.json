@@ -12,7 +12,8 @@
     "migrate": "pagescms migrate",
     "setup:github-app": "pagescms-setup-github-app",
     "migrate:2x": "pagescms-collaborators migrate-2x",
-    "start": "pagescms start"
+    "start": "pagescms start",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "pagescms": "3.0.1",
@@ -29,5 +30,8 @@
       "@tiptap/extension-bubble-menu": "3.31.3",
       "@tiptap/extension-floating-menu": "3.31.3"
     }
+  },
+  "devDependencies": {
+    "patch-package": "^8.0.1"
   }
 }
