@@ -4,8 +4,10 @@
 // - At most 6000 px on the long side: over twice the widest size any site serves (2560 px),
 //   so nothing visible is lost, and always within Cloudflare's resizing limits.
 // - Rotation from EXIF applied, colour converted to sRGB, metadata (GPS, camera) removed.
-// - Same format and file name, encoded at high quality: JPEG q90 4:4:4, PNG lossless (fast settings: visitors get Cloudflare's AVIF/WebP, not this file),
-//   WebP q90, AVIF q70. Cloudflare still converts to AVIF/WebP for visitors.
+// - Same format and file name, encoded at high quality: JPEG q90 4:4:4, PNG lossless,
+//   WebP q90, AVIF q70. Cloudflare still converts to AVIF/WebP for visitors, so encoder
+//   settings favour speed on the shared server: mozjpeg and maximum PNG compression were
+//   6x slower for files 10-15% smaller, which visitors never download.
 // - A file that needed none of this is kept byte for byte.
 import { stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -89,9 +91,9 @@ export function optimizeImage(input: string | Uint8Array, extension: string): Pr
         .resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true })
         .toColourspace('srgb')
       if (format === 'jpg' || format === 'jpeg')
-        pipeline = pipeline.jpeg({ quality: 90, mozjpeg: true, chromaSubsampling: '4:4:4' })
+        pipeline = pipeline.jpeg({ quality: 90, chromaSubsampling: '4:4:4' })
       else if (format === 'png')
-        pipeline = pipeline.png({ compressionLevel: 9, adaptiveFiltering: false, palette: Boolean(meta.isPalette) })
+        pipeline = pipeline.png({ compressionLevel: 6, adaptiveFiltering: false, palette: Boolean(meta.isPalette) })
       else if (format === 'webp') pipeline = pipeline.webp({ quality: 90, effort: 5 })
       else pipeline = pipeline.avif({ quality: 70, effort: 4 })
 
