@@ -24,6 +24,7 @@ export default defineConfig({
           'degun/aa.arkitektur': 'aa.arkitektur',
           'degun/glenelectrical': 'glenelectrical',
           'degun/bazament': 'bazament',
+          'degun/pavilion': 'pavilion',
         },
       },
     }),
