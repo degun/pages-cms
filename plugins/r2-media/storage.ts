@@ -294,6 +294,8 @@ export function createR2MediaStorage({
       checkExtension(destination)
       const source = keys.key(path)
       const target = keys.key(destination)
+      // R2 ignores If-None-Match on copies, so the destination is checked first.
+      if (await client.head(target)) return conflict(destination, target)
       const etag = await client.copy(source, version, target)
       if (etag === null) {
         // Either the file changed, or something already sits at the destination.

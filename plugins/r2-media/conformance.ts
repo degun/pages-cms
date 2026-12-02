@@ -125,6 +125,27 @@ await step('20 MB direct upload in two parts, served by the CDN', async () => {
   await storage.remove({ path: 'media/big.bin', version: done.result.version!, metadata: { message: '' } })
 })
 
+await step('two uploads racing for one name: the second is refused', async () => {
+  const start = () =>
+    storage.directUpload!.initiate({ path: 'media/race.txt', size: 1, contentType: 'text/plain', metadata: { message: '' }, reservationId: 'r' })
+  const plans = [await start(), await start()]
+  const parts = await Promise.all(
+    plans.map(async (plan, i) => {
+      if (plan.kind !== 'multipart') throw new Error('expected multipart')
+      const response = await fetch(plan.parts[0].url, { method: 'PUT', body: String(i) })
+      return [{ number: 1, etag: response.headers.get('etag')! }]
+    }),
+  )
+  const first = await storage.directUpload!.complete({ path: 'media/race.txt', ticket: plans[0].ticket, parts: parts[0] })
+  const second = await storage
+    .directUpload!.complete({ path: 'media/race.txt', ticket: plans[1].ticket, parts: parts[1] })
+    .then(() => null, (e: Error) => e)
+  const kept = new TextDecoder().decode((await storage.read('media/race.txt')).bytes)
+  await storage.remove({ path: 'media/race.txt', version: (await storage.read('media/race.txt')).version, metadata: { message: '' } })
+  if (second?.name !== 'MediaUploadConflict' || kept !== '0' || !first.result.version)
+    throw new Error(`second completion gave ${second?.name ?? 'success'}, file holds ${kept}`)
+})
+
 await step('tampered ticket is refused', async () => {
   const plan = await storage.directUpload!.initiate({
     path: 'media/t.txt',
