@@ -263,6 +263,25 @@ await step('a small phone photo is turned upright and loses its metadata', async
   await storage.remove({ path: 'media/phone.jpg', version: written.version!, metadata: { message: '' } })
 })
 
+await step('a compact rotated photo keeps its pixels and rotation flag, loses its GPS, and Cloudflare shows it upright', async () => {
+  // Re-encoding this at q90 4:4:4 would make it larger, so only its metadata is touched.
+  const photo = await sharp({ create: { width: 600, height: 400, channels: 3, background: '#888', noise: { type: 'gaussian', mean: 128, sigma: 40 } } })
+    .withMetadata({ orientation: 6 })
+    .withExif({ IFD0: { Make: 'TestCam' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '41/1 19/1 0/1' } })
+    .jpeg({ quality: 70 })
+    .toBuffer()
+  const written = await storage.write({ path: 'media/compact.jpg', content: photo.toString('base64'), metadata: { message: '' } })
+  const kept = await stored('compact.jpg')
+  if (kept.meta.orientation !== 6) throw new Error(`orientation ${kept.meta.orientation}`)
+  if (Buffer.from(kept.meta.exif ?? []).includes('TestCam') || (kept.meta.exif?.length ?? 0) > 40) throw new Error('camera data or GPS was kept')
+  const pixels = async (bytes: Uint8Array | Buffer) => sharp(bytes).raw().toBuffer()
+  if (!(await pixels(kept.bytes)).equals(await pixels(photo))) throw new Error('pixels changed')
+  const shown = await fetch(`https://cdn.velaj.net/cdn-cgi/image/width=200,format=jpeg/${location.prefix}/compact.jpg`)
+  const size = await sharp(Buffer.from(await shown.arrayBuffer())).metadata()
+  if (size.width !== 200 || size.height !== 300) throw new Error(`Cloudflare shows it ${size.width}×${size.height}`)
+  await storage.remove({ path: 'media/compact.jpg', version: written.version!, metadata: { message: '' } })
+})
+
 await step('an already optimal image is stored byte for byte; a palette PNG stays a palette PNG', async () => {
   const plain = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#123' } }).png({ compressionLevel: 9, palette: true }).toBuffer()
   const written = await storage.write({ path: 'media/plain.png', content: plain.toString('base64'), metadata: { message: '' } })

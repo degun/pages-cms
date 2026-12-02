@@ -8,10 +8,12 @@
 //   WebP q90, AVIF q70. Cloudflare still converts to AVIF/WebP for visitors, so encoder
 //   settings favour speed on the shared server: mozjpeg and maximum PNG compression were
 //   6x slower for files 10-15% smaller, which visitors never download.
-// - A file that needed none of this is kept byte for byte.
-import { stat } from 'node:fs/promises'
+// - A file that needs no resizing or rotation and would not get smaller is kept as it is;
+//   only its metadata is removed (losslessly, see metadata.ts).
+import { readFile, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import type * as SharpModule from 'sharp'
+import { stripMetadata } from './metadata'
 
 export const MAX_SIDE = 6000
 /** Cloudflare refuses source files larger than about 70 MB; stay well below. */
@@ -80,7 +82,10 @@ export function optimizeImage(input: string | Uint8Array, extension: string): Pr
     const rotated = (meta.orientation ?? 1) >= 5
     const originalWidth = (rotated ? meta.height : meta.width) ?? 0
     const originalHeight = (rotated ? meta.width : meta.height) ?? 0
-    const hasMetadata = Boolean(meta.exif || meta.xmp || meta.iptc || meta.icc || (meta.orientation ?? 1) !== 1)
+    // A rotation flag can only be applied by re-encoding. Camera data and GPS (EXIF) must go,
+    // but can be removed without touching the pixels.
+    const needsRotation = (meta.orientation ?? 1) !== 1
+    const hasExif = Boolean(meta.exif)
     const inputBytes = typeof input === 'string' ? (await stat(input)).size : input.byteLength
 
     let side = MAX_SIDE
@@ -108,8 +113,18 @@ export function optimizeImage(input: string | Uint8Array, extension: string): Pr
         side = Math.round(side * 0.8)
         continue
       }
-      // Nothing to fix and no smaller: keep the original bytes.
-      if (!needsResize && !hasMetadata && output.data.byteLength >= inputBytes) return null
+      // Re-encoding only pays when it is required or makes the file smaller. Otherwise keep the
+      // original, without its metadata when it has any.
+      // JPEGs keep a rotation flag losslessly (see metadata.ts); other formats are rotated by re-encoding.
+      const isJpeg = format === 'jpg' || format === 'jpeg'
+      if (!needsResize && (!needsRotation || isJpeg) && output.data.byteLength >= inputBytes) {
+        if (!hasExif && !needsRotation) return null
+        const original = typeof input === 'string' ? new Uint8Array(await readFile(input)) : input
+        const stripped = stripMetadata(original, format, meta.orientation ?? 1)
+        if (stripped)
+          return { bytes: stripped, width: originalWidth, height: originalHeight, originalWidth, originalHeight }
+        // WebP/AVIF with EXIF: the re-encoded file, even if larger.
+      }
       return {
         bytes: new Uint8Array(output.data.buffer, output.data.byteOffset, output.data.byteLength),
         width: output.info.width,

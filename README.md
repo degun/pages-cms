@@ -31,9 +31,11 @@ collaborators cannot write into another site's files. The server needs `R2_ACCES
 
 Uploaded images are made web-ready before they are stored (`plugins/r2-media/optimize.ts`, sharp): at most
 6000 px on the long side, rotation applied, sRGB, metadata and GPS removed, same format and name at high quality.
-Only that version is kept: editors keep their originals. Files that needed nothing are stored as uploaded.
+Only that version is kept: editors keep their originals. A file that needs no resizing and would not get
+smaller is kept as uploaded, with its metadata removed losslessly (a JPEG keeps only its rotation flag).
 Formats sharp cannot read here (HEIC, animated GIF, SVG) are stored as uploaded, and refused above 100 MP,
 which Cloudflare cannot resize. Processing runs one image at a time; the container has a 2 GB memory limit.
+`plugins/r2-media/optimize-existing.ts <prefix> [--dry-run]` applies the same to files already in the bucket.
 
 Images resize through `https://cdn.velaj.net/cdn-cgi/image/width=800,format=auto/bezhe/photo.jpg`
 (bezhe's `src/lib/cdn.ts` shows a helper). HTML, scripts and executables are refused; SVGs are served with a
