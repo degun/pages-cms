@@ -21,6 +21,7 @@ export default defineConfig({
         maxUploadMegabytes: 2048,
         repositories: {
           'degun/bezhe': 'bezhe',
+          'degun/aa.arkitektur': 'aa.arkitektur',
         },
       },
     }),
