@@ -7,6 +7,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # TOKEN (GHCR login) is a Production environment secret.
+    environment: Production
     permissions:
       contents: read
       packages: write
