@@ -16,6 +16,7 @@
     "postinstall": "patch-package"
   },
   "dependencies": {
+    "aws4fetch": "1.0.20",
     "pagescms": "3.0.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

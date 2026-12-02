@@ -9,7 +9,33 @@ What is ours:
 - `patches/pagescms+3.0.1.patch`: lets direct-upload storage (R2) accept files above 20 MB. Submitted upstream as
   [hunvreus/pagescms#484](https://github.com/hunvreus/pagescms/pull/484); delete the patch once a release includes it.
   `npm install` applies it (postinstall); after bumping `pagescms`, check it still applies or remove it.
+- `plugins/r2-media/`: media storage in Cloudflare R2, served from cdn.velaj.net (see below).
 - `Dockerfile`, `docker-compose.yml`, `.github/workflows/docker-compose.yml`: image on GHCR, deployed to the server over SSH.
+
+## Media on cdn.velaj.net (R2)
+
+A site's media can live in the `velaj-cdn` R2 bucket instead of its repository: no 20 MB limit (up to 2 GB per file,
+uploaded straight from the browser), no repository bloat, and Cloudflare resizes images on request.
+In the site's `.pages.yml`:
+
+```yaml
+media:
+  input: src/media                      # a name for the folder in the CMS; nothing is stored there
+  output: https://cdn.velaj.net/bezhe   # what content stores; the path is the bucket prefix
+  storage: r2
+```
+
+The repository must be listed with its prefix under `repositories` in `pagescms.config.ts`, so that one site's
+collaborators cannot write into another site's files. The server needs `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` (an R2 API token with Object Read & Write on `velaj-cdn` only).
+
+Images resize through `https://cdn.velaj.net/cdn-cgi/image/width=800,format=auto/bezhe/photo.jpg`
+(bezhe's `src/lib/cdn.ts` shows a helper). HTML, scripts and executables are refused; SVGs are served with a
+CSP that blocks scripts (a Cloudflare response header rule).
+
+Moving a site: copy its media with `npx tsx plugins/r2-media/upload-folder.ts <folder> <prefix>`, rewrite paths in
+its content to the CDN URL, switch its `.pages.yml`, and update templates that imported images from the folder.
+`npx tsx plugins/r2-media/conformance.ts` checks the plugin against the bucket with Pages CMS's storage test kit.
 
 ## Local development
 
