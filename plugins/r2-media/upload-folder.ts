@@ -1,10 +1,12 @@
 // Copies a site's media folder into the bucket, for moving a site to R2.
 //   R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=… npx tsx plugins/r2-media/upload-folder.ts <folder> <prefix> [--skip dir,dir]
 // Files already in the bucket are left alone; dotfiles other than folder markers are skipped.
+// Images go through the upload optimizer first (optimize.ts), as if an editor had uploaded them.
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { createR2Client } from './r2'
 import { contentType } from './storage'
+import { optimizeImage } from './optimize'
 
 const [folder, prefix, flag, skipList] = process.argv.slice(2)
 if (!folder || !prefix) throw new Error('Usage: upload-folder.ts <folder> <prefix> [--skip dir,dir]')
@@ -28,13 +30,19 @@ const files = (await readdir(folder, { recursive: true, withFileTypes: true }))
 let uploaded = 0
 let existing = 0
 let next = 0
+let before = 0
+let after = 0
 await Promise.all(
   Array.from({ length: 8 }, async () => {
     while (next < files.length) {
       const path = files[next++]
+      const original = new Uint8Array(await readFile(join(folder, path)))
+      const optimized = await optimizeImage(original, path.slice(path.lastIndexOf('.') + 1))
+      before += original.length
+      after += (optimized?.bytes ?? original).length
       const etag = await client.put(
         `${prefix}/${path}`,
-        new Uint8Array(await readFile(join(folder, path))),
+        optimized?.bytes ?? original,
         {
           'content-type': contentType(path) ?? 'application/octet-stream',
           'cache-control': 'public, max-age=14400',
@@ -46,4 +54,5 @@ await Promise.all(
     }
   }),
 )
-console.log(`${files.length} files: ${uploaded} uploaded, ${existing} already there`)
+const MB = (n: number) => (n / 1048576).toFixed(1)
+console.log(`${files.length} files (${MB(before)} → ${MB(after)} MB): ${uploaded} uploaded, ${existing} already there`)

@@ -22,6 +22,7 @@ export default defineConfig({
         repositories: {
           'degun/bezhe': 'bezhe',
           'degun/aa.arkitektur': 'aa.arkitektur',
+          'degun/glenelectrical': 'glenelectrical',
         },
       },
     }),
