@@ -1,4 +1,8 @@
 // A minimal Cloudflare R2 client over its S3 API: just the calls the media storage needs.
+import { createWriteStream } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 import { AwsClient } from 'aws4fetch'
 
 export interface R2Credentials {
@@ -132,6 +136,14 @@ export function createR2Client(credentials: R2Credentials, fetcher: typeof fetch
         etag: bareEtag(response.headers.get('etag')) ?? '',
         bytes: new Uint8Array(await response.arrayBuffer()),
       }
+    },
+
+    /** Streams an object to a local file (large uploads are never held in memory whole). */
+    async download(key: string, path: string) {
+      const response = await send(objectUrl(key))
+      if (!response.ok || !response.body) return fail(response, `GET ${key}`)
+      await pipeline(Readable.fromWeb(response.body as WebReadableStream), createWriteStream(path))
+      return bareEtag(response.headers.get('etag')) ?? ''
     },
 
     /** The first `length` bytes of an object, e.g. to read an image's header. */

@@ -15,7 +15,11 @@ import type {
 } from 'pagescms/server/media/provider'
 import { MediaNotFoundError, MediaUploadConflict } from 'pagescms/shared/media-error'
 import type { R2Client } from './r2'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { HEADER_BYTES, oversizedImageMessage } from './dimensions'
+import { ImageReadError, OPTIMIZABLE, optimizeImage } from './optimize'
 
 const DIRECTORY_MARKER = '.gitkeep'
 const CACHE_CONTROL = 'public, max-age=14400'
@@ -184,6 +188,49 @@ export function createR2MediaStorage({
       throw new R2UploadError(`Uploading .${extension(path)} files to the CDN is not allowed`)
   }
 
+  /** Worded so Pages CMS shows it to the editor ("… is invalid"). */
+  const unreadable = (path: string) => new R2UploadError(`The image ${basename(path)} is invalid`)
+
+  /** Small uploads: the web-ready bytes to store (see optimize.ts). */
+  async function webReady(path: string, bytes: Uint8Array) {
+    const optimized = await optimizeImage(bytes, extension(path)).catch((error: unknown) => {
+      throw error instanceof ImageReadError ? unreadable(path) : error
+    })
+    if (optimized) return optimized.bytes
+    // Formats we do not convert (HEIC, GIF…) must still fit Cloudflare's resizing limits.
+    const oversized = oversizedImageMessage(basename(path), bytes.subarray(0, HEADER_BYTES))
+    if (oversized) throw new R2UploadError(oversized)
+    return bytes
+  }
+
+  /** Direct uploads: replaces the stored file with its web-ready version; returns the version stored. */
+  async function makeStoredWebReady(path: string, key: string, etag: string, size: number): Promise<string> {
+    if (!OPTIMIZABLE.has(extension(path))) {
+      const header = size > 0 ? await client.getRange(key, Math.min(HEADER_BYTES, size)) : null
+      const oversized = header && oversizedImageMessage(basename(path), header)
+      if (oversized) {
+        await client.remove(key)
+        throw new R2UploadError(oversized)
+      }
+      return etag
+    }
+    const folder = await mkdtemp(join(tmpdir(), 'r2-media-'))
+    try {
+      const file = join(folder, 'upload')
+      await client.download(key, file)
+      const optimized = await optimizeImage(file, extension(path)).catch(async (error: unknown) => {
+        if (!(error instanceof ImageReadError)) throw error
+        await client.remove(key)
+        throw unreadable(path)
+      })
+      if (!optimized) return etag
+      const stored = await client.put(key, optimized.bytes, objectHeaders(path), { ifMatch: etag })
+      return stored ?? conflict(path, key)
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+  }
+
   async function conflict(path: string, key: string): Promise<never> {
     const current = await client.head(key)
     throw new MediaUploadConflict(path, current?.etag ?? null)
@@ -265,9 +312,7 @@ export function createR2MediaStorage({
 
     async write({ path, content, expectedVersion }) {
       checkExtension(path)
-      const bytes = base64Bytes(content)
-      const oversized = oversizedImageMessage(basename(path), bytes.subarray(0, HEADER_BYTES))
-      if (oversized) throw new R2UploadError(oversized)
+      const bytes = await webReady(path, base64Bytes(content))
       const key = keys.key(path)
       const etag = await client.put(
         key,
@@ -362,14 +407,9 @@ export function createR2MediaStorage({
           if (stored?.etag === etag) await client.remove(ticket.k)
           throw new R2UploadError('The uploaded file does not match its declared size')
         }
-        // Pixel size is only known once the file is in the bucket: an image Cloudflare cannot resize is removed again.
-        const header = ticket.s > 0 ? await client.getRange(ticket.k, Math.min(HEADER_BYTES, ticket.s)) : null
-        const oversized = header && oversizedImageMessage(basename(path), header)
-        if (oversized) {
-          await client.remove(ticket.k)
-          throw new R2UploadError(oversized)
-        }
-        return { result: result(path, etag), reservationId: ticket.r }
+        // Images are only readable once in the bucket: make them web-ready now.
+        const version = await makeStoredWebReady(path, ticket.k, etag, ticket.s)
+        return { result: result(path, version), reservationId: ticket.r }
       },
 
       async abort({ path, ticket: value }) {

@@ -20,6 +20,7 @@
     "pagescms": "3.0.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "sharp": "0.35.6",
     "zod": "4.6.7"
   },
   "overrides": {

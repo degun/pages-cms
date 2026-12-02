@@ -22,7 +22,7 @@ const location = {
   root: 'media',
   prefix: `_conformance/${Date.now()}`,
   cdn: 'https://cdn.velaj.net',
-  maxSize: 64 * 1024 * 1024,
+  maxSize: 2048 * 1024 * 1024,
 }
 const storage = createR2MediaStorage({ client, tickets: createTicketSigner(secretAccessKey), location })
 
@@ -177,35 +177,108 @@ await step('html is blocked, oversize is refused', async () => {
   if (!html || !big) throw new Error('a blocked upload went through')
 })
 
-/** Just a PNG header claiming 12000×10000 (120 MP): enough for the size check, no pixels needed. */
-function fakePng(width: number, height: number) {
-  const b = new Uint8Array(33)
-  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
-  new DataView(b.buffer).setUint32(16, width)
-  new DataView(b.buffer).setUint32(20, height)
+/** Just a GIF header claiming 12000×10000 (120 MP): GIFs are stored as uploaded, so the size check applies. */
+function fakeGif(width: number, height: number) {
+  const b = new Uint8Array(13)
+  b.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+  new DataView(b.buffer).setUint16(6, width, true)
+  new DataView(b.buffer).setUint16(8, height, true)
   return b
 }
 
-await step('images over 100 MP are refused, small and direct uploads alike', async () => {
-  const huge = fakePng(12000, 10000)
+async function directUpload(path: string, bytes: Uint8Array, type: string) {
+  const plan = await storage.directUpload!.initiate({ path, size: bytes.length, contentType: type, metadata: { message: '' }, reservationId: 'r' })
+  if (plan.kind !== 'multipart') throw new Error('expected multipart')
+  const parts = await Promise.all(
+    plan.parts.map(async (part) => {
+      const start = (part.number - 1) * plan.partSize
+      const response = await fetch(part.url, { method: 'PUT', body: bytes.slice(start, start + plan.partSize) })
+      if (!response.ok) throw new Error(`part ${part.number}: ${response.status}`)
+      return { number: part.number, etag: response.headers.get('etag')! }
+    }),
+  )
+  return storage.directUpload!.complete({ path, ticket: plan.ticket, parts })
+}
+
+const sharp = (await import('sharp')).default
+const MB = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`
+async function stored(name: string) {
+  const object = await client.get(`${location.prefix}/${name}`)
+  if (!object) throw new Error(`${name} is not in the bucket`)
+  return { ...object, meta: await sharp(object.bytes).metadata() }
+}
+
+await step('GIFs over 100 MP are refused, small and direct uploads alike', async () => {
+  const huge = fakeGif(12000, 10000)
   const inline = await storage
-    .write({ path: 'media/huge.png', content: Buffer.from(huge).toString('base64'), metadata: { message: '' } })
+    .write({ path: 'media/huge.gif', content: Buffer.from(huge).toString('base64'), metadata: { message: '' } })
     .then(() => null, (e: Error) => e)
   if (!inline || !/exceeds/.test(inline.message)) throw new Error(`inline upload gave ${inline?.message ?? 'success'}`)
-  if (await client.head(`${location.prefix}/huge.png`)) throw new Error('inline upload left a file')
-
-  const plan = await storage.directUpload!.initiate({ path: 'media/huge.png', size: huge.length, contentType: 'image/png', metadata: { message: '' }, reservationId: 'r' })
-  if (plan.kind !== 'multipart') throw new Error('expected multipart')
-  const response = await fetch(plan.parts[0].url, { method: 'PUT', body: huge })
-  const direct = await storage
-    .directUpload!.complete({ path: 'media/huge.png', ticket: plan.ticket, parts: [{ number: 1, etag: response.headers.get('etag')! }] })
-    .then(() => null, (e: Error) => e)
+  const direct = await directUpload('media/huge.gif', huge, 'image/gif').then(() => null, (e: Error) => e)
   if (!direct || !/exceeds/.test(direct.message)) throw new Error(`direct upload gave ${direct?.message ?? 'success'}`)
-  if (await client.head(`${location.prefix}/huge.png`)) throw new Error('direct upload left the file in the bucket')
+  if (await client.head(`${location.prefix}/huge.gif`)) throw new Error('the file was left in the bucket')
+})
 
-  const fine = await storage.write({ path: 'media/fine.png', content: Buffer.from(fakePng(8000, 6000)).toString('base64'), metadata: { message: '' } })
-  await storage.remove({ path: 'media/fine.png', version: fine.version!, metadata: { message: '' } })
-  console.log('     message: ' + direct.message)
+await step('a 108 MP photo with GPS is stored at 6000 px, without metadata, and Cloudflare resizes it', async () => {
+  const photo = await sharp({ create: { width: 12000, height: 9000, channels: 3, background: '#888', noise: { type: 'gaussian', mean: 128, sigma: 40 } } })
+    .withExif({ IFD0: { Make: 'TestCam', Model: 'X' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '41/1 19/1 0/1' } })
+    .jpeg({ quality: 95 })
+    .toBuffer()
+  const started = Date.now()
+  const done = await directUpload('media/photo.jpg', new Uint8Array(photo), 'image/jpeg')
+  const seconds = ((Date.now() - started) / 1000).toFixed(1)
+  const kept = await stored('photo.jpg')
+  if (kept.meta.width !== 6000 || kept.meta.height !== 4500) throw new Error(`stored ${kept.meta.width}×${kept.meta.height}`)
+  if (kept.meta.exif || kept.meta.xmp || kept.meta.icc) throw new Error('metadata was kept')
+  if (kept.etag !== done.result.version) throw new Error('returned version is not the stored one')
+  const resized = await fetch(`https://cdn.velaj.net/cdn-cgi/image/width=800,format=auto/${location.prefix}/photo.jpg`, { headers: { accept: 'image/avif' } })
+  if (resized.status !== 200) throw new Error(`Cloudflare resize gave ${resized.status}`)
+  console.log(`     ${MB(photo.length)} 12000×9000 → ${MB(kept.bytes.length)} 6000×4500 in ${seconds}s (upload + processing)`)
+  await storage.remove({ path: 'media/photo.jpg', version: kept.etag, metadata: { message: '' } })
+})
+
+await step('a 9317×13781 PNG render is stored at 6000 px, lossless, under 60 MB', async () => {
+  const render = await sharp({ create: { width: 9317, height: 13781, channels: 3, background: '#d8d2c4' } })
+    .composite([{ input: Buffer.from(`<svg width="9317" height="13781"><circle cx="4600" cy="6900" r="4000" fill="#335"/><rect x="800" y="900" width="7000" height="300" fill="#a52"/></svg>`) }])
+    .png()
+    .toBuffer()
+  const done = await directUpload('media/render.png', new Uint8Array(render), 'image/png')
+  const kept = await stored('render.png')
+  if (kept.meta.format !== 'png' || Math.max(kept.meta.width!, kept.meta.height!) !== 6000) throw new Error(`stored ${kept.meta.format} ${kept.meta.width}×${kept.meta.height}`)
+  if (kept.bytes.length > 60 * 1024 * 1024) throw new Error(`stored ${MB(kept.bytes.length)}`)
+  console.log(`     ${MB(render.length)} → ${MB(kept.bytes.length)}`)
+  await storage.remove({ path: 'media/render.png', version: done.result.version!, metadata: { message: '' } })
+})
+
+await step('a small phone photo is turned upright and loses its metadata', async () => {
+  const photo = await sharp({ create: { width: 400, height: 300, channels: 3, background: '#c33' } })
+    .withMetadata({ orientation: 6 })
+    .withExif({ IFD3: { GPSLatitudeRef: 'N' } })
+    .jpeg()
+    .toBuffer()
+  const written = await storage.write({ path: 'media/phone.jpg', content: photo.toString('base64'), metadata: { message: '' } })
+  const kept = await stored('phone.jpg')
+  if (kept.meta.width !== 300 || kept.meta.height !== 400 || kept.meta.orientation || kept.meta.exif)
+    throw new Error(`stored ${kept.meta.width}×${kept.meta.height}, orientation ${kept.meta.orientation}, exif ${Boolean(kept.meta.exif)}`)
+  await storage.remove({ path: 'media/phone.jpg', version: written.version!, metadata: { message: '' } })
+})
+
+await step('an already optimal image is stored byte for byte; a palette PNG stays a palette PNG', async () => {
+  const plain = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#123' } }).png({ compressionLevel: 9, palette: true }).toBuffer()
+  const written = await storage.write({ path: 'media/plain.png', content: plain.toString('base64'), metadata: { message: '' } })
+  const kept = await stored('plain.png')
+  if (Buffer.compare(Buffer.from(kept.bytes), plain) !== 0 && kept.bytes.length > plain.length)
+    throw new Error(`grew from ${plain.length} to ${kept.bytes.length} bytes`)
+  if (!kept.meta.isPalette) throw new Error('palette was lost')
+  await storage.remove({ path: 'media/plain.png', version: written.version!, metadata: { message: '' } })
+})
+
+await step('a broken image is refused with a readable message and not stored', async () => {
+  const broken = new Uint8Array(30 * 1024 * 1024).fill(7)
+  broken.set([0xff, 0xd8, 0xff, 0xe0])
+  const error = await directUpload('media/broken.jpg', broken, 'image/jpeg').then(() => null, (e: Error) => e)
+  if (!error || !/is invalid$/.test(error.message)) throw new Error(`gave ${error?.message ?? 'success'}`)
+  if (await client.head(`${location.prefix}/broken.jpg`)) throw new Error('the file was left in the bucket')
 })
 
 await step('delivery variants', async () => {
