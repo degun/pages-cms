@@ -15,6 +15,7 @@ import type {
 } from 'pagescms/server/media/provider'
 import { MediaNotFoundError, MediaUploadConflict } from 'pagescms/shared/media-error'
 import type { R2Client } from './r2'
+import { HEADER_BYTES, oversizedImageMessage } from './dimensions'
 
 const DIRECTORY_MARKER = '.gitkeep'
 const CACHE_CONTROL = 'public, max-age=14400'
@@ -179,7 +180,8 @@ export function createR2MediaStorage({
 
   function checkExtension(path: string) {
     if (BLOCKED_EXTENSIONS.has(extension(path)))
-      throw new R2UploadError(`.${extension(path)} files cannot be uploaded to the CDN`)
+      // Worded so Pages CMS shows it to the editor ("… not allowed").
+      throw new R2UploadError(`Uploading .${extension(path)} files to the CDN is not allowed`)
   }
 
   async function conflict(path: string, key: string): Promise<never> {
@@ -263,10 +265,13 @@ export function createR2MediaStorage({
 
     async write({ path, content, expectedVersion }) {
       checkExtension(path)
+      const bytes = base64Bytes(content)
+      const oversized = oversizedImageMessage(basename(path), bytes.subarray(0, HEADER_BYTES))
+      if (oversized) throw new R2UploadError(oversized)
       const key = keys.key(path)
       const etag = await client.put(
         key,
-        base64Bytes(content),
+        bytes,
         objectHeaders(path),
         expectedVersion ? { ifMatch: expectedVersion } : { ifNoneMatch: '*' },
       )
@@ -314,7 +319,7 @@ export function createR2MediaStorage({
           throw new R2UploadError('Upload size is invalid')
         if (size > location.maxSize)
           throw new R2UploadError(
-            `${basename(path)} is larger than the ${Math.round(location.maxSize / 1024 ** 2)} MB limit`,
+            `${basename(path)} exceeds the ${Math.round(location.maxSize / 1024 ** 2)} MB upload limit`,
           )
         const key = keys.key(path)
         const existing = await client.head(key)
@@ -356,6 +361,13 @@ export function createR2MediaStorage({
         if (!stored || stored.size !== ticket.s) {
           if (stored?.etag === etag) await client.remove(ticket.k)
           throw new R2UploadError('The uploaded file does not match its declared size')
+        }
+        // Pixel size is only known once the file is in the bucket: an image Cloudflare cannot resize is removed again.
+        const header = ticket.s > 0 ? await client.getRange(ticket.k, Math.min(HEADER_BYTES, ticket.s)) : null
+        const oversized = header && oversizedImageMessage(basename(path), header)
+        if (oversized) {
+          await client.remove(ticket.k)
+          throw new R2UploadError(oversized)
         }
         return { result: result(path, etag), reservationId: ticket.r }
       },

@@ -177,6 +177,37 @@ await step('html is blocked, oversize is refused', async () => {
   if (!html || !big) throw new Error('a blocked upload went through')
 })
 
+/** Just a PNG header claiming 12000×10000 (120 MP): enough for the size check, no pixels needed. */
+function fakePng(width: number, height: number) {
+  const b = new Uint8Array(33)
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  new DataView(b.buffer).setUint32(16, width)
+  new DataView(b.buffer).setUint32(20, height)
+  return b
+}
+
+await step('images over 100 MP are refused, small and direct uploads alike', async () => {
+  const huge = fakePng(12000, 10000)
+  const inline = await storage
+    .write({ path: 'media/huge.png', content: Buffer.from(huge).toString('base64'), metadata: { message: '' } })
+    .then(() => null, (e: Error) => e)
+  if (!inline || !/exceeds/.test(inline.message)) throw new Error(`inline upload gave ${inline?.message ?? 'success'}`)
+  if (await client.head(`${location.prefix}/huge.png`)) throw new Error('inline upload left a file')
+
+  const plan = await storage.directUpload!.initiate({ path: 'media/huge.png', size: huge.length, contentType: 'image/png', metadata: { message: '' }, reservationId: 'r' })
+  if (plan.kind !== 'multipart') throw new Error('expected multipart')
+  const response = await fetch(plan.parts[0].url, { method: 'PUT', body: huge })
+  const direct = await storage
+    .directUpload!.complete({ path: 'media/huge.png', ticket: plan.ticket, parts: [{ number: 1, etag: response.headers.get('etag')! }] })
+    .then(() => null, (e: Error) => e)
+  if (!direct || !/exceeds/.test(direct.message)) throw new Error(`direct upload gave ${direct?.message ?? 'success'}`)
+  if (await client.head(`${location.prefix}/huge.png`)) throw new Error('direct upload left the file in the bucket')
+
+  const fine = await storage.write({ path: 'media/fine.png', content: Buffer.from(fakePng(8000, 6000)).toString('base64'), metadata: { message: '' } })
+  await storage.remove({ path: 'media/fine.png', version: fine.version!, metadata: { message: '' } })
+  console.log('     message: ' + direct.message)
+})
+
 await step('delivery variants', async () => {
   const delivery = createR2MediaDelivery(location)
   const [thumb] = await delivery.resolveAssets!({

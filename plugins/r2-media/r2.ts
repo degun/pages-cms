@@ -134,6 +134,14 @@ export function createR2Client(credentials: R2Credentials, fetcher: typeof fetch
       }
     },
 
+    /** The first `length` bytes of an object, e.g. to read an image's header. */
+    async getRange(key: string, length: number) {
+      const response = await send(objectUrl(key), { headers: { range: `bytes=0-${length - 1}` } })
+      if (response.status === 404) return null
+      if (!response.ok) return fail(response, `GET ${key}`)
+      return new Uint8Array(await response.arrayBuffer())
+    },
+
     /**
      * Writes conditionally: `ifNoneMatch: '*'` creates only, `ifMatch` replaces only that version.
      * Returns null when the condition failed.
