@@ -1,69 +1,52 @@
-name: Remote Docker Compose Deployment
+name: Build and deploy
 
 on:
   push:
-    branches: [ main ]
+    branches: [main, v3]
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment: Production
-
     permissions:
       contents: read
       packages: write
-
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - name: Setting up SSH keys
-      uses: webfactory/ssh-agent@v0.9.0
-      with:
-        ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.TOKEN }}
 
-    - name: Login to GitHub Container Registry
-      uses: docker/login-action@v2
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.TOKEN }}
+      # No secrets in the build: the app reads them at runtime from the server's .env file.
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/degun/pages-cms:${{ github.ref_name == 'main' && 'latest' || github.ref_name }}
 
-    - name: Build
-      uses: docker/build-push-action@v6
-      with:
-        platforms: linux/x86_64
-        tags: ghcr.io/degun/pages-cms:latest
-        push: true
-        build-args: |
-          NODE_ENV=production
-          PORT=1988
-          HOSTNAME=0.0.0.0
-          BASE_URL=https://cms.velaj.net
-          CRYPTO_KEY=${{ secrets.CRYPTO_KEY }}
-          GITHUB_APP_ID=${{ secrets.APP_ID }}
-          GITHUB_APP_CLIENT_ID=${{ secrets.APP_CLIENT_ID }}
-          GITHUB_APP_CLIENT_SECRET=${{ secrets.APP_CLIENT_SECRET }}
-          GITHUB_APP_PRIVATE_KEY=${{ secrets.APP_PRIVATE_KEY }}
-          GITHUB_APP_WEBHOOK_SECRET=${{ secrets.APP_WEBHOOK_SECRET }}
-          GITHUB_APP_NAME=${{ secrets.APP_NAME }}
-          BETTER_AUTH_SECRET=${{ secrets.BETTER_AUTH_SECRET }}
-          DATABASE_URL=${{ secrets.DATABASE_URL }}
-          EMAIL_FROM=${{ secrets.EMAIL_FROM }}
-          RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL=${{ secrets.RESEND_FROM_EMAIL }}
-          ADMIN_EMAILS=${{ secrets.ADMIN_EMAILS }}
-    
-    - name: SSH and Deploy with Docker Compose
-      run: |
-        ssh -o StrictHostKeyChecking=no root@49.12.15.46 << 'ENDSSH'
-        cd /var/www/cms
-        git pull
-        docker login ghcr.io -u degun -p ${{ secrets.TOKEN }}
-        docker compose pull cms
-        docker compose up -d cms
-        docker system prune -f
-        ENDSSH
-        
-    
-  
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: Production
+    steps:
+      - name: Setting up SSH keys
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Deploy with Docker Compose
+        run: |
+          ssh -o StrictHostKeyChecking=no root@49.12.15.46 << 'ENDSSH'
+          set -e
+          cd /var/www/cms
+          git pull
+          echo "${{ secrets.TOKEN }}" | docker login ghcr.io -u degun --password-stdin
+          docker compose pull cms
+          docker compose up -d cms
+          docker system prune -f
+          ENDSSH

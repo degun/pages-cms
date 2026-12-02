@@ -1,0 +1,9 @@
+.git
+node_modules
+dist
+.pagescms
+.data
+.wrangler
+.env*
+!.env.example
+.tanstack

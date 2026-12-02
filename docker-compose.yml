@@ -1,9 +1,18 @@
-version: '3'
-
+# Production: `docker compose up -d cms` with secrets in ./.env next to this file.
+# Trial next to 2.x (see README): CMS_TAG=v3 CMS_PORT=1989 CMS_CONTAINER=cms3 CMS_ENV_FILE=.env.v3 docker compose -p cms3 up -d cms
 services:
   cms:
-    image: ghcr.io/degun/pages-cms:latest
-    container_name: cms
+    image: ghcr.io/degun/pages-cms:${CMS_TAG:-latest}
+    container_name: ${CMS_CONTAINER:-cms}
     restart: unless-stopped
+    env_file: ${CMS_ENV_FILE:-.env}
+    environment:
+      # Overrides any DATABASE_URL in the env file (e.g. the old 2.x Postgres URL).
+      DATABASE_URL: file:/data/pagescms.db
     ports:
-      - "1988:1988"
+      - "${CMS_PORT:-1988}:1988"
+    volumes:
+      - cms-data:/data
+
+volumes:
+  cms-data:
