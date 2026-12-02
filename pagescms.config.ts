@@ -23,6 +23,7 @@ export default defineConfig({
           'degun/bezhe': 'bezhe',
           'degun/aa.arkitektur': 'aa.arkitektur',
           'degun/glenelectrical': 'glenelectrical',
+          'degun/bazament': 'bazament',
         },
       },
     }),
