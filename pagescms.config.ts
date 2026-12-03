@@ -26,6 +26,7 @@ export default defineConfig({
           'degun/bazament': 'bazament',
           'degun/pavilion': 'pavilion',
           'degun/vila31': 'vila31',
+          'degun/ujeza': 'ujeza',
         },
       },
     }),
