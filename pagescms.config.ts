@@ -25,6 +25,7 @@ export default defineConfig({
           'degun/glenelectrical': 'glenelectrical',
           'degun/bazament': 'bazament',
           'degun/pavilion': 'pavilion',
+          'degun/vila31': 'vila31',
         },
       },
     }),
