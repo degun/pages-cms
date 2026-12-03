@@ -5,7 +5,7 @@ Pages CMS is an npm dependency, not forked code: upgrade by bumping `pagescms` i
 
 What is ours:
 
-- `plugins/color-picker/`: the `type: color-picker` field from the 2.x fork (used by bezhe and ujeza).
+- `plugins/color-picker/`: the `type: color-picker` field from the 2.x fork (used by bezhe).
 - `patches/pagescms+3.0.1.patch`: lets direct-upload storage (R2) accept files above 20 MB. Submitted upstream as
   [hunvreus/pagescms#484](https://github.com/hunvreus/pagescms/pull/484); delete the patch once a release includes it.
   `npm install` applies it (postinstall); after bumping `pagescms`, check it still applies or remove it.
@@ -79,7 +79,7 @@ The reverse proxy must overwrite `X-Forwarded-For` with the client IP (sign-in r
    and proxy cms3.velaj.net to port 1989.
 2. **Fix site configs** (in each site repo):
    - paragraf: change the `font` field to `type: file` with `options: { categories: [font] }` (keep `list: true`).
-   - bezhe, ujeza, aa.arkitektur, bazament, glenelectrical, pavilion, vila31: remove `multiple: true` under `media`
+   - bezhe, aa.arkitektur, bazament, glenelectrical, pavilion, vila31: remove `multiple: true` under `media`
      (3.0 ignores it).
 3. **Collaborators.** With a backup of the 2.x PostgreSQL database:
    `COLLABORATORS_SOURCE_URL=postgres://... DATABASE_URL=file:... npm run migrate:2x` (needs `psql`).
