@@ -27,6 +27,7 @@ export default defineConfig({
           'degun/pavilion': 'pavilion',
           'degun/vila31': 'vila31',
           'degun/destil-frontend': 'destil',
+          'degun/bulevard-frontend': 'bulevard',
         },
       },
     }),
