@@ -23,6 +23,8 @@ import { ImageReadError, OPTIMIZABLE, optimizeImage } from './optimize'
 
 const DIRECTORY_MARKER = '.gitkeep'
 const CACHE_CONTROL = 'public, max-age=14400'
+/** Bucket folder, outside every site's prefix, holding files while their replacement is checked. */
+const BACKUP_PREFIX = '_replace-backups'
 /** Browsers upload parts of this size, three at a time. */
 const PART_SIZE = 16 * 1024 * 1024
 /** Upload URLs stay valid this long: enough for a large video on a slow connection. */
@@ -233,6 +235,17 @@ export function createR2MediaStorage({
     }
   }
 
+  /** Puts a replaced file back after its replacement failed, unless someone changed the file meanwhile. */
+  async function restore(key: string, backup: { key: string; etag: string }, version: string) {
+    try {
+      const current = await client.head(key)
+      if (current?.etag === version) return
+      await client.copy(backup.key, backup.etag, key, current ? { ifMatch: current.etag } : {})
+    } finally {
+      await client.remove(backup.key)
+    }
+  }
+
   async function conflict(path: string, key: string): Promise<never> {
     const current = await client.head(key)
     throw new MediaUploadConflict(path, current?.etag ?? null)
@@ -411,19 +424,46 @@ export function createR2MediaStorage({
           throw new R2UploadError('The upload is missing parts')
         // A replacement publishes only if the editor may still replace it and it is still the version they saw.
         if (ticket.e) await authorizeReplace?.()
-        const etag = await client.completeMultipart(ticket.k, ticket.u, parts, ticket.e ? { ifMatch: ticket.e } : {})
+        // The version being replaced is set aside, so a replacement that fails the checks below can be undone.
+        const backup = ticket.e ? { key: `${BACKUP_PREFIX}/${crypto.randomUUID()}`, etag: '' } : null
+        if (backup && ticket.e) {
+          // A copy has its own ETag: a multipart original's ends in -N, the copy's does not.
+          const copied = await client.copy(ticket.k, ticket.e, backup.key)
+          if (copied === null) {
+            await client.abortMultipart(ticket.k, ticket.u)
+            return conflict(path, ticket.k)
+          }
+          backup.etag = copied
+        }
+        const discardBackup = async () => {
+          if (backup) await client.remove(backup.key)
+        }
+        const etag = await client
+          .completeMultipart(ticket.k, ticket.u, parts, ticket.e ? { ifMatch: ticket.e } : {})
+          .catch(async (error: unknown) => {
+            await discardBackup()
+            throw error
+          })
         if (etag === null) {
           await client.abortMultipart(ticket.k, ticket.u)
+          await discardBackup()
           return conflict(path, ticket.k)
         }
-        // The size check runs after the fact: a part URL cannot cap its body.
-        const stored = await client.head(ticket.k)
-        if (!stored || stored.size !== ticket.s) {
-          if (stored?.etag === etag) await client.remove(ticket.k)
-          throw new R2UploadError('The uploaded file does not match its declared size')
+        let version: string
+        try {
+          // The size check runs after the fact: a part URL cannot cap its body.
+          const stored = await client.head(ticket.k)
+          if (!stored || stored.size !== ticket.s) {
+            if (stored?.etag === etag) await client.remove(ticket.k)
+            throw new R2UploadError('The uploaded file does not match its declared size')
+          }
+          // Images are only readable once in the bucket: make them web-ready now.
+          version = await makeStoredWebReady(path, ticket.k, etag, ticket.s)
+        } catch (error) {
+          if (backup && ticket.e) await restore(ticket.k, backup, ticket.e)
+          throw error
         }
-        // Images are only readable once in the bucket: make them web-ready now.
-        const version = await makeStoredWebReady(path, ticket.k, etag, ticket.s)
+        await discardBackup()
         return { result: result(path, version), reservationId: ticket.r }
       },
 

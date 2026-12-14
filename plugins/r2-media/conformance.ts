@@ -186,8 +186,8 @@ function fakeGif(width: number, height: number) {
   return b
 }
 
-async function directUpload(path: string, bytes: Uint8Array, type: string) {
-  const plan = await storage.directUpload!.initiate({ path, size: bytes.length, contentType: type, metadata: { message: '' }, reservationId: 'r' })
+async function directUpload(path: string, bytes: Uint8Array, type: string, expectedVersion?: string) {
+  const plan = await storage.directUpload!.initiate({ path, size: bytes.length, contentType: type, metadata: { message: '' }, reservationId: 'r', expectedVersion })
   if (plan.kind !== 'multipart') throw new Error('expected multipart')
   const parts = await Promise.all(
     plan.parts.map(async (part) => {
@@ -197,7 +197,7 @@ async function directUpload(path: string, bytes: Uint8Array, type: string) {
       return { number: part.number, etag: response.headers.get('etag')! }
     }),
   )
-  return storage.directUpload!.complete({ path, ticket: plan.ticket, parts })
+  return storage.directUpload!.complete({ path, ticket: plan.ticket, parts, authorizeReplace: async () => {} })
 }
 
 const sharp = (await import('sharp')).default
@@ -298,6 +298,28 @@ await step('a broken image is refused with a readable message and not stored', a
   const error = await directUpload('media/broken.jpg', broken, 'image/jpeg').then(() => null, (e: Error) => e)
   if (!error || !/is invalid$/.test(error.message)) throw new Error(`gave ${error?.message ?? 'success'}`)
   if (await client.head(`${location.prefix}/broken.jpg`)) throw new Error('the file was left in the bucket')
+})
+
+await step('a replacement that fails its checks leaves the original in place', async () => {
+  const original = await sharp({ create: { width: 400, height: 300, channels: 3, background: '#3a6' } }).jpeg().toBuffer()
+  const first = await directUpload('media/replaced.jpg', new Uint8Array(original), 'image/jpeg')
+  const before = (await client.get(`${location.prefix}/replaced.jpg`))!
+  const broken = new Uint8Array(30 * 1024 * 1024).fill(7)
+  broken.set([0xff, 0xd8, 0xff, 0xe0])
+  const error = await directUpload('media/replaced.jpg', broken, 'image/jpeg', first.result.version).then(() => null, (e: Error) => e)
+  if (!error || !/is invalid$/.test(error.message)) throw new Error(`gave ${error?.message ?? 'success'}`)
+  const after = await client.get(`${location.prefix}/replaced.jpg`)
+  if (!after || Buffer.compare(Buffer.from(after.bytes), Buffer.from(before.bytes)) !== 0)
+    throw new Error('the original is gone')
+  const head = await client.head(`${location.prefix}/replaced.jpg`)
+  if (head?.contentType !== 'image/jpeg') throw new Error(`restored as ${head?.contentType}`)
+  // A good replacement goes through, and neither attempt leaves a backup behind.
+  const next = await sharp({ create: { width: 400, height: 300, channels: 3, background: '#a36' } }).jpeg().toBuffer()
+  const replaced = await directUpload('media/replaced.jpg', new Uint8Array(next), 'image/jpeg', head!.etag)
+  if (replaced.result.version === head!.etag) throw new Error('the replacement did not land')
+  const backups = await client.list('_replace-backups/')
+  if (backups.objects.length) throw new Error(`${backups.objects.length} backups left behind`)
+  await storage.remove({ path: 'media/replaced.jpg', version: replaced.result.version!, metadata: { message: '' } })
 })
 
 await step('delivery variants', async () => {

@@ -178,14 +178,20 @@ export function createR2Client(credentials: R2Credentials, fetcher: typeof fetch
       return bareEtag(response.headers.get('etag')) ?? ''
     },
 
-    /** Server-side copy of one exact version. Returns null when the source changed. */
-    async copy(source: string, sourceEtag: string, destination: string) {
+    /**
+     * Server-side copy of one exact version. By default the destination must be free; with `ifMatch`
+     * it must hold that version. Returns null when either condition failed.
+     */
+    async copy(source: string, sourceEtag: string, destination: string, condition: { ifMatch?: string } = {}) {
       const response = await send(objectUrl(destination), {
         method: 'PUT',
         headers: {
           'x-amz-copy-source': `/${encodeURIComponent(credentials.bucket)}/${encodeKey(source)}`,
           'x-amz-copy-source-if-match': `"${sourceEtag}"`,
-          'if-none-match': '*',
+          // R2 ignores If-Match on a copy's destination; it reads its own header instead.
+          ...(condition.ifMatch
+            ? { 'cf-copy-destination-if-match': `"${condition.ifMatch}"` }
+            : { 'if-none-match': '*' }),
         },
       })
       if (response.status === 412) return null
