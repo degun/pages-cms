@@ -96,6 +96,8 @@ interface Ticket {
   s: number
   /** Part count. */
   n: number
+  /** Version being replaced; absent for a new file. */
+  e?: string
 }
 
 /** Tickets carry upload state through the browser; the HMAC keeps them from being altered. */
@@ -358,7 +360,7 @@ export function createR2MediaStorage({
     },
 
     directUpload: {
-      async initiate({ path, size, contentType: declaredType, reservationId }) {
+      async initiate({ path, size, contentType: declaredType, reservationId, expectedVersion }) {
         checkExtension(path)
         if (!Number.isSafeInteger(size) || size < 0)
           throw new R2UploadError('Upload size is invalid')
@@ -367,8 +369,11 @@ export function createR2MediaStorage({
             `${basename(path)} exceeds the ${Math.round(location.maxSize / 1024 ** 2)} MB upload limit`,
           )
         const key = keys.key(path)
-        const existing = await client.head(key)
-        if (existing) throw new MediaUploadConflict(path, existing.etag)
+        if (expectedVersion) await requireVersion(path, key, expectedVersion)
+        else {
+          const existing = await client.head(key)
+          if (existing) throw new MediaUploadConflict(path, existing.etag)
+        }
 
         // Browser-declared types are used only for extensions we do not know.
         const fallback = /^[\w.+-]+\/[\w.+-]+$/.test(declaredType) && !/html|javascript|xml/i.test(declaredType)
@@ -384,19 +389,29 @@ export function createR2MediaStorage({
         )
         return {
           kind: 'multipart' as const,
-          ticket: await tickets.sign({ p: path, k: key, u: uploadId, r: reservationId, s: size, n: count }),
+          ticket: await tickets.sign({
+            p: path,
+            k: key,
+            u: uploadId,
+            r: reservationId,
+            s: size,
+            n: count,
+            ...(expectedVersion ? { e: expectedVersion } : {}),
+          }),
           partSize: PART_SIZE,
           parts,
           expiresAt: new Date(Date.now() + UPLOAD_LIFETIME_SECONDS * 1000).toISOString(),
         }
       },
 
-      async complete({ path, ticket: value, parts }) {
+      async complete({ path, ticket: value, parts, authorizeReplace }) {
         const ticket = await tickets.verify(value, path)
         const numbers = new Set(parts?.map((part) => part.number))
         if (!parts || parts.length !== ticket.n || numbers.size !== ticket.n || [...numbers].some((n) => n < 1 || n > ticket.n))
           throw new R2UploadError('The upload is missing parts')
-        const etag = await client.completeMultipart(ticket.k, ticket.u, parts)
+        // A replacement publishes only if the editor may still replace it and it is still the version they saw.
+        if (ticket.e) await authorizeReplace?.()
+        const etag = await client.completeMultipart(ticket.k, ticket.u, parts, ticket.e ? { ifMatch: ticket.e } : {})
         if (etag === null) {
           await client.abortMultipart(ticket.k, ticket.u)
           return conflict(path, ticket.k)

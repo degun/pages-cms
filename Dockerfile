@@ -5,8 +5,6 @@ WORKDIR /app
 
 FROM base AS build
 COPY package.json package-lock.json ./
-# Local fixes to installed packages, applied by the postinstall script.
-COPY patches ./patches
 RUN npm ci
 COPY pagescms.config.ts ./
 COPY plugins ./plugins

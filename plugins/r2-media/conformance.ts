@@ -1,5 +1,5 @@
 // Runs Pages CMS's media storage conformance checks against the real bucket.
-//   R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=… npx tsx plugins/r2-media/conformance.ts
+//   R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=… node plugins/r2-media/run-conformance.mjs
 // Writes under `_conformance/<timestamp>/` and removes what it can afterwards.
 import {
   verifyMediaDirectUploadConformance,

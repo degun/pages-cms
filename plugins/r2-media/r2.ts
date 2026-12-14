@@ -248,11 +248,15 @@ export function createR2Client(credentials: R2Credentials, fetcher: typeof fetch
       return signed.url
     },
 
-    /** Returns the object's ETag, or null when the key already existed (the upload is then aborted). */
+    /**
+     * Returns the object's ETag, or null when the condition fails: by default the key must not exist yet;
+     * with `ifMatch` it must still hold that version (a replacement). The caller then aborts the upload.
+     */
     async completeMultipart(
       key: string,
       uploadId: string,
       parts: readonly { number: number; etag: string }[],
+      condition: { ifMatch?: string } = {},
     ) {
       const body =
         '<CompleteMultipartUpload>' +
@@ -267,7 +271,10 @@ export function createR2Client(credentials: R2Credentials, fetcher: typeof fetch
       const response = await send(objectUrl(key, { uploadId }), {
         method: 'POST',
         body,
-        headers: { 'content-type': 'application/xml', 'if-none-match': '*' },
+        headers: {
+          'content-type': 'application/xml',
+          ...(condition.ifMatch ? { 'if-match': `"${condition.ifMatch}"` } : { 'if-none-match': '*' }),
+        },
       })
       if (response.status === 412) return null
       if (!response.ok) return fail(response, `complete upload for ${key}`)
