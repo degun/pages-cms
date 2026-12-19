@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "aws4fetch": "1.0.20",
-    "pagescms": "3.2.2",
+    "pagescms": "3.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sharp": "0.35.6",

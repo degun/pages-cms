@@ -1,6 +1,6 @@
 # Velaj CMS (Pages CMS 3)
 
-Self-hosted [Pages CMS](https://pagescms.org) 3.2.2 for cms.velaj.net, created with `create-pagescms` (Node target).
+Self-hosted [Pages CMS](https://pagescms.org) 3.5.0 for cms.velaj.net, created with `create-pagescms` (Node target).
 Pages CMS is an npm dependency, not forked code: upgrade by bumping `pagescms` in `package.json`.
 
 What is ours:
