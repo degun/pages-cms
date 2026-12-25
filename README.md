@@ -1,6 +1,6 @@
 # Velaj CMS (Pages CMS 3)
 
-Self-hosted [Pages CMS](https://pagescms.org) 3.5.0 for cms.velaj.net, created with `create-pagescms` (Node target).
+Self-hosted [Pages CMS](https://pagescms.org) 3.8.1 for cms.velaj.net, created with `create-pagescms` (Node target).
 Pages CMS is an npm dependency, not forked code: upgrade by bumping `pagescms` in `package.json`.
 
 What is ours:
@@ -41,6 +41,9 @@ CSP that blocks scripts (a Cloudflare response header rule).
 Moving a site: copy its media with `npx tsx plugins/r2-media/upload-folder.ts <folder> <prefix>`, rewrite paths in
 its content to the CDN URL, switch its `.pages.yml`, and update templates that imported images from the folder.
 `node plugins/r2-media/run-conformance.mjs` checks the plugin against the bucket with Pages CMS's storage test kit.
+
+Before upgrading Pages CMS, `node scripts/validate-site-configs.mjs` checks every allow-listed site's
+`.pages.yml` against the installed version, with our plugins (needs the `gh` CLI).
 
 ## Local development
 
