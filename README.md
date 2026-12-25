@@ -5,7 +5,6 @@ Pages CMS is an npm dependency, not forked code: upgrade by bumping `pagescms` i
 
 What is ours:
 
-- `plugins/color-picker/`: the `type: color-picker` field from the 2.x fork (used by bezhe).
 - `plugins/r2-media/`: media storage in Cloudflare R2, served from cdn.velaj.net (see below).
 - `Dockerfile`, `docker-compose.yml`, `.github/workflows/docker-compose.yml`: image on GHCR, deployed to the server over SSH.
 
