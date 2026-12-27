@@ -99,6 +99,35 @@ await step('move refuses an occupied destination', async () => {
   await storage.remove({ path: 'media/b.txt', version: b.version!, metadata: { message: '' } })
 })
 
+await step('several files moved, then deleted, at once (bulk actions in the library)', async () => {
+  const names = Array.from({ length: 8 }, (_, i) => `bulk-${i}.txt`)
+  const written = await Promise.all(
+    names.map((name, i) =>
+      storage.write({ path: `media/${name}`, content: Buffer.from(`file ${i}`).toString('base64'), metadata: { message: '' } }),
+    ),
+  )
+  const moved = await Promise.all(
+    names.map((name, i) =>
+      storage.move({ path: `media/${name}`, destination: `media/bulk/${name}`, version: written[i].version!, metadata: { message: '' } }),
+    ),
+  )
+  const listed = await storage.list('media/bulk')
+  const files = listed.assets.filter((asset) => asset.kind === 'file').map((asset) => asset.name).sort()
+  if (files.join() !== names.join()) throw new Error(`destination holds ${files.join()}`)
+  for (const name of names) if (await client.head(`${location.prefix}/${name}`)) throw new Error(`${name} is still at its old path`)
+  for (const [i, name] of names.entries()) {
+    const object = await client.get(`${location.prefix}/bulk/${name}`)
+    if (Buffer.from(object!.bytes).toString() !== `file ${i}`) throw new Error(`${name} has the wrong content`)
+  }
+  await Promise.all(
+    names.map((name, i) =>
+      storage.remove({ path: `media/bulk/${name}`, version: moved[i].version!, metadata: { message: '' } }),
+    ),
+  )
+  const left = (await storage.list('media/bulk')).assets.filter((asset) => asset.kind === 'file')
+  if (left.length) throw new Error(`${left.length} files left after deleting`)
+})
+
 await step('20 MB direct upload in two parts, served by the CDN', async () => {
   const bytes = new Uint8Array(20 * 1024 * 1024).map((_, i) => i % 251)
   const plan = await storage.directUpload!.initiate({
